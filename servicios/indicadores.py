@@ -4,28 +4,41 @@ información de los indicadores económicos, entregando el tipo de cambio y las
 monedas internacionales a la que se refiere
 """
 
+import os
 import requests
+from servicios.diccionario import MONEDAS, validacion_moneda
+from dotenv import load_dotenv
 
+load_dotenv()
 
-url = 'https://api.frankfurter.dev/v2/rates?base=clp'
+def validar_cantidad():
+    while True:
+        moneda_limite = float(input("indica la cantidad a convertir:"))
+        if moneda_limite > 0:
+            return moneda_limite
+        print("La cantidad de dinero debe ser positiva")
 
-CLP = 1
+def moneda_api():
+    print("Indique la sigla de la moneda base: ")
+    moneda_base = validacion_moneda()
 
-respuesta = requests.get(url)
+    url = f'https://api.frankfurter.dev/v2/rates?base={moneda_base}'
 
-monedas = respuesta.json()
+    respuesta = requests.get(url, timeout=10)
 
-moneda_busqueda = input("Indica la sigla de la moneda a buscar:")
-moneda_busqueda_fix = moneda_busqueda.upper()
+    monedas = respuesta.json()
 
-moneda_cantidad = float(input("indica la cantidad a convertir:"))
+    print("Indique la sigla de la moneda que busca transformar: ")
+    moneda_busqueda = validacion_moneda()
 
+    moneda_cantidad = validar_cantidad()
 
+    for moneda in monedas:
+        if moneda["quote"] == moneda_busqueda:
+            resultado = moneda["rate"]
+            resultado_final = resultado * moneda_cantidad
+            print(f"El valor a pagar en {moneda_busqueda} es de: {resultado_final}")
+            return
 
-for moneda in monedas:
-    if moneda["quote"] == moneda_busqueda_fix:
-        resultado = moneda["rate"]
-        resultado_final = resultado * moneda_cantidad
-        print(f"El valor final es: ", resultado_final)
-
-print(respuesta.status_code)
+    calculo_final, moneda_busqueda = moneda_api()
+    print(f"El valor a pagar en {moneda_busqueda} es de: {calculo_final}")

@@ -14,11 +14,14 @@ CREATE TABLE IF NOT EXISTS empleado (
     FOREIGN KEY (departamento_id) REFERENCES departamento(id)
 );
 
+
+
 CREATE TABLE IF NOT EXISTS usuario (
     id              INTEGER PRIMARY KEY,
     rut_empleado    TEXT NOT NULL,
-    usuario         TEXT NOT NULL,
+    usuario         TEXT NOT NULL UNIQUE,
     contrasena      TEXT NOT NULL,
+    rol             TEXT NOT NULL CHECK (rol IN ('Administrador', 'Empleado')),
     FOREIGN KEY (rut_empleado) REFERENCES empleado(rut)
 );
 

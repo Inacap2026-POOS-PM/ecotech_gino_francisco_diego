@@ -3,16 +3,23 @@ Esta pestaña contiene la clase empleado junto con sus atributos
 y métodos
 """
 
-import hashlib
-import hmac
-import os
 from datetime import date
 
 from dominio.departamento import Departamento
 from dominio.excepciones import DatoInvalidoError
 from dominio.persona import Persona
 from dominio.registro_tiempo import RegistroTiempo
+from dominio.seguridad import verificar_contrasena
 
+def registro_usuario():
+
+    user = input("indica tu nombre de usuario: ")
+    psw = input("Indica tu contraseña: ")
+    psw_confirm = input("Repite tu contraseña: ")
+    if psw == psw_confirm:
+        print("Usuario registrado")
+        hash_db = hash_contrasena(psw)
+    return user, hash_db
 
 class Empleado(Persona):
 
@@ -72,31 +79,34 @@ ITERACIONES_HASH = 200_000
 class Usuario(Empleado):
 
     def __init__(self, rut, nombre, fecha_ingreso, sueldo_base, usuario,
-                 contrasena, rol="Empleado"):
-
+                 hash_almacenado, rol="Empleado"):
         super().__init__(rut, nombre, fecha_ingreso, sueldo_base)
         if not isinstance(usuario, str) or not usuario.strip():
             raise DatoInvalidoError("El nombre de usuario no puede estar vacío")
         if rol not in PERMISOS:
             raise DatoInvalidoError(f"Rol desconocido: {rol}")
-        if not isinstance(contrasena, str) or len(contrasena) < 8:
-            raise DatoInvalidoError("La contraseña debe tener al menos 8 caracteres")
+        if not isinstance(hash_almacenado, str) or not hash_almacenado:
+            raise DatoInvalidoError("Falta el hash de la contraseña")
         self._usuario = usuario.strip()
         self._rol = rol
-        # La contraseña nunca se guarda: solo su hash con sal aleatoria
-        self._sal = os.urandom(16)
-        self._hash = self._calcular_hash(contrasena)
+        self._hash = hash_almacenado
 
-    def _calcular_hash(self, contrasena):
-        return hashlib.pbkdf2_hmac(
-            "sha256", contrasena.encode("utf-8"), self._sal, ITERACIONES_HASH
-        )
+    @property
+    def usuario(self):
+        return self._usuario
+
+    @property
+    def rol(self):
+        return self._rol
+
+    @property
+    def hash_contrasena(self):
+        return self._hash
 
     def autenticar(self, contrasena):
-        """True si la contraseña entregada coincide con la guardada."""
         if not isinstance(contrasena, str):
             return False
-        return hmac.compare_digest(self._calcular_hash(contrasena), self._hash)
+        return verificar_contrasena(contrasena, self._hash)
 
     def permiso(self, modulo):
         """True si el rol del usuario puede usar el módulo indicado."""
@@ -113,6 +123,6 @@ class Usuario(Empleado):
         depto = self.departamento.nombre if self.departamento else "sin departamento"
         return (f"Informe de {self.nombre} ({self.rut}): "
                 f"departamento {depto}, {self.totalHoras()} horas registradas")
-
+    
     def __str__(self):
         return f"{super().__str__()} - usuario {self._usuario} ({self._rol})"

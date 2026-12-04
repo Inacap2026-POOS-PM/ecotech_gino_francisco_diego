@@ -1,6 +1,8 @@
 from datetime import date
-
+from getpass import getpass
+import re
 from infraestructura.repositorios import crear_repositorios
+from infraestructura.repositorio_usuario import UsuarioRepositorio
 from infraestructura.conexion import ErrorDeConexion
 from dominio.departamento import Departamento
 from dominio.empleado import Empleado, Usuario
@@ -10,8 +12,13 @@ from dominio.excepciones import (
 )
 from dominio.persona import Persona
 from dominio.registro_tiempo import RegistroTiempo
+from dominio.seguridad import hash_contrasena, validar_contrasena
+
+from servicios.clima import clima_api
+from servicios.indicadores import moneda_api
 
 
+repo_usuarios = UsuarioRepositorio()
 # ---------------------------------------------------------------
 # Lectura de datos por consola (cada función repite hasta que el
 # dato sea válido, así una entrada incorrecta nunca detiene el programa)
@@ -32,6 +39,16 @@ def pedir_entero(mensaje):
         except ValueError:
             print("  Debes ingresar un número entero (sin puntos ni letras).")
 
+def pedir_rol():
+    roles = {"1": "Administrador", "2": "Empleado"}
+    while True:
+        print("  Roles disponibles:")
+        for clave, nombre in roles.items():
+            print(f"    {clave}. {nombre}")
+        opcion = input("Elige el rol: ").strip()
+        if opcion in roles:
+            return roles[opcion]
+        print("  Opción no válida.")
 
 def pedir_fecha(mensaje):
     while True:
@@ -41,13 +58,81 @@ def pedir_fecha(mensaje):
         except ValueError:
             print("  Fecha inválida. Usa el formato AAAA-MM-DD, por ejemplo 2024-03-01.")
 
-
+def pedir_rut(mensaje):
+    while True:
+        valor = input(mensaje).strip()
+        if re.fullmatch(r"\d{7,8}-[\dkK]", valor):
+            return valor
+        print("  El RUT debe tener el formato 12345678-9")
 # ---------------------------------------------------------------
 # Opciones del menú
 # ---------------------------------------------------------------
+def registrar_usuario(repo_empleados, repo_departamentos=None, rol_fijo=None):
+    rut = pedir_rut("RUT (ej. 12345678-9): ")
+    nombre = pedir_texto("Nombre completo: ")
+    fecha = pedir_fecha("Fecha de ingreso (AAAA-MM-DD): ")
+    sueldo = pedir_entero("Sueldo base (entero, sin puntos): ")
+    nombre_usuario = pedir_texto("Nombre de usuario: ")
+    rol = rol_fijo or pedir_rol()
+    psw = getpass("Contraseña (mínimo 8 caracteres): ")
+    psw2 = getpass("Repite tu contraseña: ")
+
+    if psw != psw2:
+        print("  Las contraseñas no coinciden.")
+        return
+    validar_contrasena(psw)  # valida el texto plano antes de hashear
+    nuevo = Usuario(rut, nombre, fecha, sueldo,
+                    nombre_usuario, hash_contrasena(psw), rol)
+    repo_empleados.guardar(nuevo)             # persona + empleado
+    repo_usuarios.guardar_credenciales(nuevo)  # usuario
+    print(f"  Usuario registrado: {nuevo}")
+
+
+def login():
+    for restantes in range(2, -1, -1):
+        nombre_usuario = pedir_texto("Usuario: ")
+        psw = getpass("Contraseña: ")
+        usuario = repo_usuarios.obtener_por_usuario(nombre_usuario)
+        if usuario and usuario.autenticar(psw):
+            print(f"\nBienvenido, {usuario.nombre} ({usuario.rol})")
+            return usuario
+        print(f"  Credenciales incorrectas. Intentos restantes: {restantes}")
+    print("  Acceso bloqueado.")
+    return None
+
+
+def pantalla_inicio(repo_empleados):
+    """Pide usuario y contraseña al arrancar; permite crear una cuenta si no se tiene."""
+    primer_uso = not repo_usuarios.hay_usuarios()
+    if primer_uso:
+        print("No hay usuarios registrados. Crea el primer administrador.")
+        registrar_usuario(repo_empleados, rol_fijo="Administrador")
+
+    while True:
+        print("\n---- Bienvenido al sistema ----")
+        print("  1. Ingresar")
+        print("  2. Crear cuenta")
+        print("  0. Salir")
+        opcion = input("Elige una opción: ").strip()
+
+        if opcion == "1":
+            usuario = login()
+            if usuario:
+                return usuario
+            return None  # agotó los intentos
+        elif opcion == "2":
+            try:
+                # Quien se registra solo puede ser "Empleado"
+                registrar_usuario(repo_empleados, rol_fijo="Empleado")
+            except EcoTechError as e:
+                print("  Error:", e)
+        elif opcion == "0":
+            return None
+        else:
+            print("Opción no válida.")
 
 def registrar_empleado(repo_empleados, repo_departamentos):
-    rut = pedir_texto("RUT (ej. 12345678-9): ")
+    rut = pedir_rut("RUT (ej. 12345678-9): ")
     nombre = pedir_texto("Nombre completo: ")
     fecha = pedir_fecha("Fecha de ingreso (AAAA-MM-DD): ")
     sueldo = pedir_entero("Sueldo base (entero, sin puntos): ")
@@ -161,7 +246,8 @@ def demostrar_polimorfismo(repo_empleados, repo_departamentos):
     persona = Persona("11111111-1", "Persona de ejemplo")
     empleado = Empleado("22222222-2", "Empleado de ejemplo", date(2024, 1, 15), 800_000)
     usuario = Usuario("33333333-3", "Usuario de ejemplo", date(2023, 6, 1),
-                      900_000, "uejemplo", "clave-de-ejemplo", "Administrador")
+                      900_000, "uejemplo", hash_contrasena("clave-de-ejemplo"),
+                      "Administrador")
     usuario.asignar_departamento(Departamento(1, "Tecnología", "Pedro Soto"))
     usuario.registrarHoras(RegistroTiempo(1, 8, date(2026, 10, 1), "Desarrollo", usuario.rut, 1))
     for objeto in (persona, empleado, usuario):
@@ -177,35 +263,49 @@ def demostrar_polimorfismo(repo_empleados, repo_departamentos):
 # Menú principal
 # ---------------------------------------------------------------
 
+
 OPCIONES = {
-    "1": ("Registrar empleado", registrar_empleado),
-    "2": ("Buscar empleado por RUT", buscar_empleado),
-    "3": ("Listar empleados", listar_empleados),
-    "4": ("Actualizar sueldo de un empleado", actualizar_sueldo),
-    "5": ("Dar de baja a un empleado", dar_de_baja),
-    "6": ("Registrar departamento", registrar_departamento),
-    "7": ("Listar departamentos", listar_departamentos),
-    "8": ("Ejecutar pruebas automáticas (incluye inyección SQL)", ejecutar_pruebas),
-    "9": ("Demostración de polimorfismo", demostrar_polimorfismo),
+    "1": ("Registrar empleado", registrar_empleado, "empleados"),
+    "2": ("Buscar empleado por RUT", buscar_empleado, "empleados"),
+    "3": ("Listar empleados", listar_empleados, "empleados"),
+    "4": ("Actualizar sueldo de un empleado", actualizar_sueldo, "empleados"),
+    "5": ("Dar de baja a un empleado", dar_de_baja, "empleados"),
+    "6": ("Registrar departamento", registrar_departamento, "departamentos"),
+    "7": ("Listar departamentos", listar_departamentos, "departamentos"),
+    "8": ("Ejecutar pruebas automáticas (incluye inyección SQL)", ejecutar_pruebas, "informes"),
+    "9": ("Demostración de polimorfismo", demostrar_polimorfismo, "informes"),
+    "10": ("Servicio de clima", lambda re, rd: clima_api(), None),
+    "11": ("Servicio de monedas", lambda re, rd: moneda_api(), None),
+    "12": ("Registrar usuario", registrar_usuario, "empleados"),
 }
 
 
-def mostrar_menu():
-    print("\n=== EcoTech Solutions - Gestión de empleados ===")
-    for clave, (texto, _) in OPCIONES.items():
-        print(f"  {clave}. {texto}")
+
+def mostrar_menu(usuario):
+    print(f"\n=== EcoTech Solutions - Gestión de empleados ({usuario.usuario}) ===")
+    for clave, (texto, _, modulo) in OPCIONES.items():
+        if modulo is None or usuario.permiso(modulo):
+            print(f"  {clave}. {texto}")
     print("  0. Salir")
 
 
 def main():
     try:
         repo_empleados, repo_departamentos = crear_repositorios()
-    except ErrorDeConexion as e:
-        print("Error de configuración:", e)
+        usuario = pantalla_inicio(repo_empleados)
+    except (EcoTechError, ErrorDeConexion) as e:
+        print("Error:", e)
+        return
+    except (EOFError, KeyboardInterrupt):
+        print("\nEntrada cancelada. Hasta luego.")
+        return
+
+    if usuario is None:
+        print("Hasta luego.")
         return
 
     while True:
-        mostrar_menu()
+        mostrar_menu(usuario)
         try:
             opcion = input("Elige una opción: ").strip()
             if opcion == "0":
@@ -214,10 +314,13 @@ def main():
             if opcion not in OPCIONES:
                 print("  Opción no válida. Elige un número del menú.")
                 continue
-            OPCIONES[opcion][1](repo_empleados, repo_departamentos)
+            _, funcion, modulo = OPCIONES[opcion]
+            if modulo and not usuario.permiso(modulo):
+                print("  No tienes permiso para esta opción.")
+                continue
+            funcion(repo_empleados, repo_departamentos)
+
         except (EcoTechError, ErrorDeConexion) as e:
-            # Errores esperados: de negocio (dato inválido, RUT duplicado)
-            # o de la base de datos. Se informan y el menú continúa.
             print("  Error:", e)
         except (EOFError, KeyboardInterrupt):
             print("\nEntrada cancelada. Hasta luego.")
