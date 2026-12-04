@@ -3,15 +3,13 @@ Esta pestaña contiene la clase empleado junto con sus atributos
 y métodos
 """
 
-import hashlib
-import hmac
-import os
 from datetime import date
 
 from dominio.departamento import Departamento
 from dominio.excepciones import DatoInvalidoError
 from dominio.persona import Persona
 from dominio.registro_tiempo import RegistroTiempo
+from seguridad.contrasenas import generar_hash, verificar_contrasena
 
 
 class Empleado(Persona):
@@ -66,8 +64,6 @@ PERMISOS = {
     "Empleado": {"horas"},
 }
 
-ITERACIONES_HASH = 200_000
-
 
 class Usuario(Empleado):
 
@@ -84,19 +80,12 @@ class Usuario(Empleado):
         self._usuario = usuario.strip()
         self._rol = rol
         # La contraseña nunca se guarda: solo su hash con sal aleatoria
-        self._sal = os.urandom(16)
-        self._hash = self._calcular_hash(contrasena)
-
-    def _calcular_hash(self, contrasena):
-        return hashlib.pbkdf2_hmac(
-            "sha256", contrasena.encode("utf-8"), self._sal, ITERACIONES_HASH
-        )
+        # (misma función que usa el inicio de sesión, en seguridad/contrasenas.py)
+        self._hash = generar_hash(contrasena)
 
     def autenticar(self, contrasena):
         """True si la contraseña entregada coincide con la guardada."""
-        if not isinstance(contrasena, str):
-            return False
-        return hmac.compare_digest(self._calcular_hash(contrasena), self._hash)
+        return verificar_contrasena(contrasena, self._hash)
 
     def permiso(self, modulo):
         """True si el rol del usuario puede usar el módulo indicado."""

@@ -55,3 +55,77 @@ Como el programa solo conoce el contrato de `base.py`, cambiar de motor no oblig
 | Falla la segunda escritura al guardar un empleado | SQLite: rollback de toda la transacción. Supabase: se borra a mano la persona recién creada | ✔ |
 
 Jerarquía de errores: `EcoTechError` (negocio: `DatoInvalidoError`, `RutDuplicadoError`, `EmpleadoNoEncontradoError`) y `ErrorDeConexion` (base de datos; su subclase `ErrorDeIntegridad` indica una restricción violada). `main.py` captura ambas familias por separado y nunca usa un `except` genérico.
+
+## ES3 - Paso 1: consumo de servicios externos
+
+| API | Archivo | Para qué se usa | Datos que se toman |
+|---|---|---|---|
+| OpenWeatherMap (`/data/2.5/weather`) | `apis/api_tiempo.py` | Planificación operativa: saber si el clima de la ciudad del proyecto permite trabajar en terreno | Temperatura, humedad, descripción y código del clima |
+| mindicador.cl (`/api/dolar`, `/api/euro`) | `apis/api_moneda.py` | Pagos internacionales: convertir el sueldo base (CLP) a la moneda del país del proyecto | Valor más reciente y su fecha |
+
+- Se usa la librería `requests` con `timeout=10` en cada solicitud, para que el programa no quede colgado si la API no responde.
+- Se revisa el código HTTP antes de leer el JSON (200 = correcto; 404, 401 y otros se informan con un mensaje claro).
+- La API key de OpenWeatherMap se lee desde `.env` (`OPENWEATHER_API_KEY`); nunca se escribe en el código. `.env.example` la muestra vacía.
+- Cualquier falla de una API se convierte en `ErrorServicioExterno` (`apis/errores.py`). `main.py` la captura y el menú continúa; el mensaje no muestra la URL ni la llave.
+- En el menú: opción 10 (clima de un proyecto, con advertencias por lluvia, tormenta, nieve, temperatura bajo 2 °C o sobre 32 °C y humedad sobre 90 %) y opción 11 (pago de un empleado en USD o EUR).
+
+### Uso de IA en este paso
+
+| Código sugerido por la IA | Problema detectado | Ajuste realizado |
+|---|---|---|
+| `obtener_clima(ciudad, api_key)` | La llave se pasaba como parámetro, lo que invita a escribirla en el código | Se lee desde `.env` con `os.getenv` |
+| `obtener_clima` | Faltaba `import requests` (fallaba con `NameError`) | Se agregó el import |
+| `obtener_clima` | Devolvía `None` ante cualquier error, sin decir qué pasó | Lanza `ErrorServicioExterno` con un mensaje según el código HTTP |
+| `obtener_clima` | Si el JSON venía incompleto, se caía con `KeyError` | Se captura y se informa como formato inesperado |
+| `obtener_clima` | Buscaba solo por nombre de ciudad (puede encontrar una ciudad de otro país) | Se agrega el país: `Santiago,CL` |
+
+## ES3 - Paso 2: mecanismos básicos de seguridad
+
+### Inicio de sesión
+
+- Al abrir `main.py` se pide usuario y contraseña. **Solo un usuario autenticado llega al menú.**
+- La primera vez (si no existe `usuarios.json`), el programa pide crear la cuenta de Administrador.
+- Las contraseñas se escriben con `getpass`, así no se ven en pantalla.
+- Hay 3 intentos como máximo. Después de cada fallo el programa espera 1 segundo, para frenar los intentos automáticos.
+- El mensaje de error es siempre "Usuario o contraseña incorrectos": no dice cuál de los dos falló, para no ayudar a adivinar cuentas.
+
+### Cómo se guardan las credenciales (`seguridad/contrasenas.py`)
+
+Las contraseñas **nunca se guardan**. Se guarda un hash PBKDF2-SHA256 con sal aleatoria y 200.000 iteraciones, en el formato `pbkdf2_sha256$iteraciones$sal$hash`.
+
+| Decisión | Por qué |
+|---|---|
+| Hash en vez de encriptación reversible | Un hash no se puede revertir. Si alguien roba `usuarios.json`, no obtiene las contraseñas. Con encriptación, quien robe la llave podría descifrarlas todas |
+| Sal aleatoria por usuario | Dos usuarios con la misma contraseña quedan con hashes distintos y no sirven las tablas precalculadas |
+| 200.000 iteraciones | Hace lento probar millones de contraseñas por fuerza bruta |
+| `hmac.compare_digest` para comparar | Tarda lo mismo aunque la diferencia esté en el primer carácter, así no se puede adivinar midiendo tiempos |
+| Si el usuario no existe, igual se calcula un hash | La respuesta tarda lo mismo con usuarios reales e inexistentes |
+
+La clase `Usuario` del dominio usa estas mismas funciones.
+
+### Usuarios y roles (`seguridad/autenticacion.py`)
+
+- Los usuarios se guardan localmente en `usuarios.json` (nombre, rol y hash). El archivo está en `.gitignore`, se crea con permisos `600` (solo el dueño puede leerlo) y se escribe por completo en un archivo temporal antes de reemplazarlo, para que nunca quede a medio escribir.
+- **Administrador:** todas las opciones, incluida la 12 (crear usuarios).
+- **Empleado:** solo consulta (buscar y listar empleados, listar departamentos, polimorfismo y clima). Las opciones que no puede usar no aparecen en su menú y, si las escribe igual, se rechazan.
+
+### Validación de entradas (`seguridad/validaciones.py`)
+
+Se usa una lista blanca: se define qué se permite y se rechaza todo lo demás. Si un dato no es válido, se vuelve a pedir y el programa no se cae.
+
+| Dato | Regla |
+|---|---|
+| Usuario | 3 a 20 caracteres: letras, números, punto o guion bajo. No puede estar vacío |
+| Contraseña nueva | 8 a 64 caracteres, con al menos una letra y un número. Se pide dos veces |
+| Ciudad (API del clima) | 2 a 50 caracteres: letras (con tildes y ñ), espacios y guiones. Rechaza `& ? = / #`, que podrían alterar la consulta a la API |
+| Moneda (API de indicadores) | Solo `USD` o `EUR` |
+| RUT | Formato `12345678-9`, validado por la clase `Persona` |
+
+### Datos sensibles
+
+| Dato | Dónde está | Protección |
+|---|---|---|
+| API key de OpenWeatherMap, llaves de Supabase | `.env` | Fuera del código y en `.gitignore`. `.env.example` las muestra vacías |
+| Contraseñas | `usuarios.json` | Solo el hash, archivo en `.gitignore` con permisos `600` |
+| Contraseña mientras se escribe | Terminal | `getpass` no la muestra |
+| Mensajes de error de las APIs | Pantalla | No muestran la URL ni la llave |
