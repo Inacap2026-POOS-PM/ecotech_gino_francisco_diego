@@ -17,7 +17,8 @@ import os
 import requests
 from dotenv import load_dotenv
 
-from apis.errores import ErrorServicioExterno
+from apis.errores import ErrorServicioExterno, mensaje_segun_codigo
+from infraestructura.registro import log
 
 load_dotenv()
 
@@ -47,15 +48,19 @@ def obtener_clima(ciudad, pais="CL"):
     }
     try:
         respuesta = requests.get(URL, params=params, timeout=TIEMPO_ESPERA)
+    except requests.Timeout as e:
+        log.warning("OpenWeatherMap no respondió a tiempo")
+        raise ErrorServicioExterno("El servicio del clima tardó demasiado. Intenta más tarde") from e
     except requests.RequestException as e:
-        raise ErrorServicioExterno("No se pudo conectar con el servicio del clima") from e
+        # Solo se registra el TIPO de error: el texto completo incluye la URL con la API key
+        log.warning("Sin conexión con OpenWeatherMap: %s", type(e).__name__)
+        raise ErrorServicioExterno("No se pudo conectar con el servicio del clima. Revisa tu internet") from e
 
-    if respuesta.status_code == 404:
-        raise ErrorServicioExterno(f"No se encontró la ciudad '{ciudad}'")
-    if respuesta.status_code == 401:
-        raise ErrorServicioExterno("El servicio del clima rechazó la API key")
     if respuesta.status_code != 200:
-        raise ErrorServicioExterno(f"El servicio del clima respondió con código {respuesta.status_code}")
+        log.warning("OpenWeatherMap respondió con código %s", respuesta.status_code)
+        if respuesta.status_code == 404:
+            raise ErrorServicioExterno(f"No se encontró la ciudad '{ciudad}'")
+        raise ErrorServicioExterno(mensaje_segun_codigo(respuesta.status_code, "del clima"))
 
     try:
         datos = respuesta.json()
@@ -67,6 +72,7 @@ def obtener_clima(ciudad, pais="CL"):
             "codigo": int(datos["weather"][0]["id"]),
         }
     except (ValueError, KeyError, IndexError, TypeError) as e:
+        log.warning("Respuesta inesperada de OpenWeatherMap: %s", type(e).__name__)
         raise ErrorServicioExterno("La respuesta del servicio del clima no tiene el formato esperado") from e
 
 

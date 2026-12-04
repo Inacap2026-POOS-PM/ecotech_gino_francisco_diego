@@ -14,7 +14,8 @@ Ejemplo de respuesta de https://mindicador.cl/api/dolar:
 
 import requests
 
-from apis.errores import ErrorServicioExterno
+from apis.errores import ErrorServicioExterno, mensaje_segun_codigo
+from infraestructura.registro import log
 
 URL_BASE = "https://mindicador.cl/api"
 TIEMPO_ESPERA = 10  # segundos: si la API no responde, no se queda colgado
@@ -34,13 +35,16 @@ def obtener_tipo_cambio(moneda):
     indicador = MONEDAS[moneda]
     try:
         respuesta = requests.get(f"{URL_BASE}/{indicador}", timeout=TIEMPO_ESPERA)
+    except requests.Timeout as e:
+        log.warning("mindicador.cl no respondió a tiempo")
+        raise ErrorServicioExterno("El servicio de indicadores tardó demasiado. Intenta más tarde") from e
     except requests.RequestException as e:
-        raise ErrorServicioExterno("No se pudo conectar con el servicio de indicadores económicos") from e
+        log.warning("Sin conexión con mindicador.cl: %s", type(e).__name__)
+        raise ErrorServicioExterno("No se pudo conectar con el servicio de indicadores. Revisa tu internet") from e
 
     if respuesta.status_code != 200:
-        raise ErrorServicioExterno(
-            f"El servicio de indicadores respondió con código {respuesta.status_code}"
-        )
+        log.warning("mindicador.cl respondió con código %s", respuesta.status_code)
+        raise ErrorServicioExterno(mensaje_segun_codigo(respuesta.status_code, "de indicadores"))
 
     try:
         datos = respuesta.json()
@@ -48,6 +52,7 @@ def obtener_tipo_cambio(moneda):
         valor = float(ultimo["valor"])
         fecha = ultimo["fecha"][:10]  # "2026-12-03T03:00:00.000Z" -> "2026-12-03"
     except (ValueError, KeyError, IndexError, TypeError) as e:
+        log.warning("Respuesta inesperada de mindicador.cl: %s", type(e).__name__)
         raise ErrorServicioExterno("La respuesta del servicio de indicadores no tiene el formato esperado") from e
 
     if valor <= 0:

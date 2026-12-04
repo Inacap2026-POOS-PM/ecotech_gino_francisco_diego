@@ -7,6 +7,7 @@ from apis.api_tiempo import evaluar_condiciones, obtener_clima
 from apis.errores import ErrorServicioExterno
 from infraestructura.repositorios import crear_repositorios
 from infraestructura.conexion import ErrorDeConexion
+from infraestructura.registro import log
 from dominio.departamento import Departamento
 from dominio.empleado import Empleado, Usuario
 from dominio.excepciones import (
@@ -375,6 +376,12 @@ def main():
         except (EOFError, KeyboardInterrupt):
             print("\nEntrada cancelada. Hasta luego.")
             return
+        except Exception:
+            # Red de seguridad para errores NO previstos (un bug, por ejemplo).
+            # El usuario ve un mensaje simple, el detalle completo va a
+            # errores.log y el menú sigue funcionando.
+            log.exception("Error inesperado en la opción %s", opcion)
+            print("  Ocurrió un error inesperado. El detalle quedó registrado en errores.log.")
 
 
 if __name__ == "__main__":

@@ -5,6 +5,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from infraestructura.registro import log
+
 load_dotenv()
 
 RUTA_ESQUEMA = Path(__file__).resolve().parent.parent / "db" / "01_esquema.sql"
@@ -17,6 +19,19 @@ class ErrorDeConexion(Exception):
 class ErrorDeIntegridad(ErrorDeConexion):
     """La base rechazó la operación por una restricción (clave duplicada,
     llave foránea, campo obligatorio, etc.)."""
+
+
+def mensaje_integridad(detalle):
+    """Traduce el error de la base a un mensaje simple, sin mostrar
+    nombres de tablas ni columnas."""
+    detalle = detalle.upper()
+    if "UNIQUE" in detalle:
+        return "Ya existe un registro con ese dato"
+    if "FOREIGN KEY" in detalle:
+        return "No se puede completar: hay registros relacionados"
+    if "NOT NULL" in detalle or "CHECK" in detalle:
+        return "Falta un dato obligatorio o un dato no es válido"
+    return "La base de datos rechazó la operación"
 
 
 @contextmanager
@@ -33,11 +48,13 @@ def obtener_conexion():
     except sqlite3.IntegrityError as e:
         if conn:
             conn.rollback()
-        raise ErrorDeIntegridad(f"No se pudo operar sobre la base: {e}") from e
+        log.warning("SQLite rechazó la operación: %s", e)  # el detalle va al log
+        raise ErrorDeIntegridad(mensaje_integridad(str(e))) from e
     except sqlite3.Error as e:
         if conn:
             conn.rollback()
-        raise ErrorDeConexion(f"No se pudo operar sobre la base: {e}") from e
+        log.error("Error de SQLite: %s", e)
+        raise ErrorDeConexion("No se pudo operar sobre la base de datos") from e
     finally:
         if conn:
             conn.close()
@@ -49,6 +66,7 @@ def inicializar_bd():
     try:
         sql = RUTA_ESQUEMA.read_text(encoding="utf-8")
     except OSError as e:
-        raise ErrorDeConexion(f"No se pudo leer el esquema {RUTA_ESQUEMA}: {e}") from e
+        log.error("No se pudo leer el esquema %s: %s", RUTA_ESQUEMA, e)
+        raise ErrorDeConexion("No se pudo preparar la base de datos") from e
     with obtener_conexion() as conn:
         conn.executescript(sql)

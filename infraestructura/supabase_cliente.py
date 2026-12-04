@@ -8,6 +8,7 @@ from postgrest.exceptions import APIError
 from supabase import create_client
 
 from infraestructura.conexion import ErrorDeConexion, ErrorDeIntegridad
+from infraestructura.registro import log
 
 load_dotenv()
 
@@ -29,9 +30,15 @@ def operacion_supabase():
     try:
         yield obtener_cliente()
     except APIError as e:
-        mensaje = f"No se pudo operar sobre la base: {e.message}"
+        log.warning("Supabase rechazó la operación: código %s, %s", e.code, e.message)
+        if str(e.code) == "23505":
+            raise ErrorDeIntegridad("Ya existe un registro con ese dato") from e
+        if str(e.code) == "23503":
+            raise ErrorDeIntegridad("No se puede completar: hay registros relacionados") from e
         if str(e.code) in CODIGOS_INTEGRIDAD:
-            raise ErrorDeIntegridad(mensaje) from e
-        raise ErrorDeConexion(mensaje) from e
+            raise ErrorDeIntegridad("Falta un dato obligatorio o un dato no es válido") from e
+        raise ErrorDeConexion("La base de datos rechazó la operación") from e
     except httpx.HTTPError as e:
-        raise ErrorDeConexion(f"No se pudo conectar con Supabase: {e}") from e
+        # Se registra solo el tipo de error: el texto completo puede incluir la URL del proyecto
+        log.error("No se pudo conectar con Supabase: %s", type(e).__name__)
+        raise ErrorDeConexion("No se pudo conectar con la base de datos. Revisa tu conexión a internet e intenta más tarde") from e

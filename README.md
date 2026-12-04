@@ -54,7 +54,7 @@ Como el programa solo conoce el contrato de `base.py`, cambiar de motor no oblig
 | Escribir texto, fechas inválidas o números mal escritos en el menú | Se vuelve a pedir el dato; el programa no se cae | ✔ |
 | Falla la segunda escritura al guardar un empleado | SQLite: rollback de toda la transacción. Supabase: se borra a mano la persona recién creada | ✔ |
 
-Jerarquía de errores: `EcoTechError` (negocio: `DatoInvalidoError`, `RutDuplicadoError`, `EmpleadoNoEncontradoError`) y `ErrorDeConexion` (base de datos; su subclase `ErrorDeIntegridad` indica una restricción violada). `main.py` captura ambas familias por separado y nunca usa un `except` genérico.
+Jerarquía de errores: `EcoTechError` (negocio: `DatoInvalidoError`, `RutDuplicadoError`, `EmpleadoNoEncontradoError`) y `ErrorDeConexion` (base de datos; su subclase `ErrorDeIntegridad` indica una restricción violada). `main.py` captura ambas familias por separado. En la ES3 se agregó además un `except Exception` final solo como red de seguridad para errores no previstos (ver Paso 3).
 
 ## ES3 - Paso 1: consumo de servicios externos
 
@@ -129,3 +129,29 @@ Se usa una lista blanca: se define qué se permite y se rechaza todo lo demás. 
 | Contraseñas | `usuarios.json` | Solo el hash, archivo en `.gitignore` con permisos `600` |
 | Contraseña mientras se escribe | Terminal | `getpass` no la muestra |
 | Mensajes de error de las APIs | Pantalla | No muestran la URL ni la llave |
+
+## ES3 - Paso 3: manejo de errores
+
+**Regla principal:** el usuario ve un mensaje simple y el detalle técnico se guarda en `errores.log` (`infraestructura/registro.py`). `errores.log` está en `.gitignore`.
+
+| Situación | Qué ve el usuario | Qué queda en `errores.log` |
+|---|---|---|
+| Sin internet al consultar una API | "No se pudo conectar con el servicio... Revisa tu internet" | Solo el tipo de error (`ConnectionError`) |
+| La API no responde en 10 segundos | "El servicio... tardó demasiado. Intenta más tarde" | "no respondió a tiempo" |
+| Código HTTP 401 | "rechazó la API key (revísala en el archivo .env)" | El código |
+| Código HTTP 404 | "No se encontró la ciudad..." | El código |
+| Código HTTP 429 | "Se hicieron demasiadas consultas. Espera un momento" | El código |
+| Código HTTP 500 o más | "El servicio no está disponible en este momento" | El código |
+| La API responde con un JSON distinto al esperado | "La respuesta no tiene el formato esperado" | El tipo de error |
+| Dato repetido en la base | "Ya existe un registro con ese dato" | El mensaje real de SQLite o Supabase (con nombres de tablas) |
+| No hay conexión con Supabase | "No se pudo conectar con la base de datos. Revisa tu conexión a internet..." | El tipo de error |
+| Error no previsto (un bug) | "Ocurrió un error inesperado. El detalle quedó registrado en errores.log" | El traceback completo |
+
+En todos los casos **el menú sigue funcionando**.
+
+- Antes se mostraban mensajes como `[Errno 8] nodename nor servname provided` o `UNIQUE constraint failed: departamento.nombre`, que revelan detalles internos (servidores, tablas, columnas). Ahora esos textos solo van al log.
+- En los errores de conexión de las APIs se registra solo el tipo de error, porque el texto completo de `requests` incluye la URL y en OpenWeatherMap la URL lleva la API key (`appid=...`).
+- Cada solicitud usa `timeout=10` para que el programa no quede esperando para siempre.
+- El `except Exception` final del menú es solo una red de seguridad: los errores esperados se capturan antes, cada uno con su propio mensaje.
+
+Ver `USO_IA.md` para el Paso 4.
